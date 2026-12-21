@@ -152,6 +152,7 @@
       const contentInput = el("textarea", { value: rule.content, required: true });
       const saveBtn = el("button", { type: "submit", textContent: "저장" });
       const msg = el("span", { className: "msg" });
+      let savedContent = rule.content; // 임베딩이 만들어진 시점의 내용
 
       const form = el("form", { className: "card" }, [
         el("span", { className: "badge", textContent: rule.cat?.title ?? "미분류" }),
@@ -166,13 +167,13 @@
         msg.className = "msg";
         msg.textContent = "저장 중...";
 
+        const newContent = contentInput.value.trim();
         const { data, error } = await db
           .from("data")
-          .update({ title: titleInput.value.trim(), content: contentInput.value.trim() })
+          .update({ title: titleInput.value.trim(), content: newContent })
           .eq("id", rule.id)
           .select("id");
 
-        saveBtn.disabled = false;
         if (error) {
           msg.className = "msg err";
           msg.textContent = "저장 실패: " + error.message;
@@ -180,10 +181,25 @@
           // RLS에 막히면 오류 없이 0건이 수정된다
           msg.className = "msg err";
           msg.textContent = "수정 권한이 없습니다.";
-        } else {
+        } else if (newContent === savedContent) {
           msg.className = "msg ok";
           msg.textContent = "저장했습니다.";
+        } else {
+          // 내용이 바뀌었으면 임베딩도 다시 만든다
+          msg.textContent = "임베딩 갱신 중...";
+          const { data: result, error: embedError } = await db.functions.invoke("embed-data", {
+            body: { ids: [rule.id] },
+          });
+          if (embedError || !result?.updated?.includes(rule.id)) {
+            msg.className = "msg err";
+            msg.textContent = "내용은 저장했지만 임베딩 갱신에 실패했습니다. 다시 저장해 주세요.";
+          } else {
+            savedContent = newContent;
+            msg.className = "msg ok";
+            msg.textContent = "저장하고 임베딩을 갱신했습니다.";
+          }
         }
+        saveBtn.disabled = false;
       });
 
       return form;
