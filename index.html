@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>내 규정 관리</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+      background: #f4f5f7;
+      color: #1f2328;
+      line-height: 1.5;
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 40px 16px; }
+    h1 { font-size: 24px; margin: 0 0 24px; }
+    .card {
+      background: #fff;
+      border: 1px solid #dfe2e6;
+      border-radius: 10px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+    input, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      font: inherit;
+      border: 1px solid #c9ced6;
+      border-radius: 6px;
+      background: #fff;
+    }
+    textarea { min-height: 90px; resize: vertical; }
+    input:focus, textarea:focus { outline: 2px solid #2f6feb; outline-offset: -1px; }
+    button {
+      font: inherit;
+      font-weight: 600;
+      padding: 9px 16px;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      background: #2f6feb;
+      color: #fff;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.6; cursor: default; }
+    button.secondary { background: #fff; color: #1f2328; border-color: #c9ced6; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .topbar .who { font-size: 14px; color: #57606a; }
+    .badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #e7efff;
+      color: #1d4fbf;
+    }
+    .actions { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+    .msg { font-size: 13px; }
+    .msg.ok { color: #1a7f37; }
+    .msg.err { color: #cf222e; }
+    .hint { font-size: 13px; color: #57606a; margin-top: 14px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <!-- 로그인 화면 -->
+    <section id="login-view" hidden>
+      <h1>로그인</h1>
+      <form id="login-form" class="card">
+        <label for="email">이메일</label>
+        <input id="email" type="email" autocomplete="username" required />
+        <label for="password">비밀번호</label>
+        <input id="password" type="password" autocomplete="current-password" required />
+        <div class="actions">
+          <button id="login-btn" type="submit">로그인</button>
+          <span id="login-msg" class="msg err"></span>
+        </div>
+      </form>
+    </section>
+
+    <!-- 규정 화면 -->
+    <section id="app-view" hidden>
+      <div class="topbar">
+        <h1 style="margin:0">내 규정</h1>
+        <div>
+          <span id="who" class="who"></span>
+          <button id="logout-btn" class="secondary" type="button">로그아웃</button>
+        </div>
+      </div>
+      <div id="list"></div>
+    </section>
+  </main>
+
+  <script>
+    const SUPABASE_URL = "https://oxgwmltpfjdqnnctiegn.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_nPxumfAlZMWwPVzUgNSs2g_Jnz6jycb";
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    const loginView = document.getElementById("login-view");
+    const appView = document.getElementById("app-view");
+    const loginForm = document.getElementById("login-form");
+    const loginBtn = document.getElementById("login-btn");
+    const loginMsg = document.getElementById("login-msg");
+    const who = document.getElementById("who");
+    const list = document.getElementById("list");
+
+    function el(tag, props = {}, children = []) {
+      const node = Object.assign(document.createElement(tag), props);
+      children.forEach((c) => node.append(c));
+      return node;
+    }
+
+    // 로그인 상태에 따라 화면 전환
+    function render(session) {
+      loginView.hidden = !!session;
+      appView.hidden = !session;
+      if (session) {
+        const name = session.user.user_metadata?.name;
+        who.textContent = name ? `${name} (${session.user.email}) ` : `${session.user.email} `;
+        loadRules();
+      } else {
+        list.replaceChildren();
+      }
+    }
+
+    // 내 규정 불러오기 — RLS 덕분에 로그인한 사람의 규정만 내려온다
+    async function loadRules() {
+      list.replaceChildren(el("p", { className: "hint", textContent: "불러오는 중..." }));
+      const { data, error } = await db
+        .from("data")
+        .select("id, title, content, cat:category!data_category_id_fkey(title)")
+        .order("id");
+
+      if (error) {
+        list.replaceChildren(el("p", { className: "msg err", textContent: "불러오기 실패: " + error.message }));
+        return;
+      }
+      if (data.length === 0) {
+        list.replaceChildren(el("p", { className: "hint", textContent: "배정된 규정이 없습니다." }));
+        return;
+      }
+      list.replaceChildren(...data.map(ruleCard));
+    }
+
+    // 규정 한 건 = 수정 가능한 카드
+    function ruleCard(rule) {
+      const titleInput = el("input", { type: "text", value: rule.title, required: true });
+      const contentInput = el("textarea", { value: rule.content, required: true });
+      const saveBtn = el("button", { type: "submit", textContent: "저장" });
+      const msg = el("span", { className: "msg" });
+
+      const form = el("form", { className: "card" }, [
+        el("span", { className: "badge", textContent: rule.cat?.title ?? "미분류" }),
+        el("label", { textContent: "제목" }), titleInput,
+        el("label", { textContent: "내용" }), contentInput,
+        el("div", { className: "actions" }, [saveBtn, msg]),
+      ]);
+
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        saveBtn.disabled = true;
+        msg.className = "msg";
+        msg.textContent = "저장 중...";
+
+        const { data, error } = await db
+          .from("data")
+          .update({ title: titleInput.value.trim(), content: contentInput.value.trim() })
+          .eq("id", rule.id)
+          .select("id");
+
+        saveBtn.disabled = false;
+        if (error) {
+          msg.className = "msg err";
+          msg.textContent = "저장 실패: " + error.message;
+        } else if (data.length === 0) {
+          // RLS에 막히면 오류 없이 0건이 수정된다
+          msg.className = "msg err";
+          msg.textContent = "수정 권한이 없습니다.";
+        } else {
+          msg.className = "msg ok";
+          msg.textContent = "저장했습니다.";
+        }
+      });
+
+      return form;
+    }
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      loginBtn.disabled = true;
+      loginMsg.textContent = "";
+      const { error } = await db.auth.signInWithPassword({
+        email: document.getElementById("email").value.trim(),
+        password: document.getElementById("password").value,
+      });
+      loginBtn.disabled = false;
+      if (error) loginMsg.textContent = "이메일 또는 비밀번호가 올바르지 않습니다.";
+      else loginForm.reset();
+    });
+
+    document.getElementById("logout-btn").addEventListener("click", () => db.auth.signOut());
+
+    // 처음 열 때와 로그인/로그아웃 때만 화면을 다시 그린다 (토큰 갱신 때는 입력 중인 내용을 지우지 않도록 제외)
+    let currentUserId; // undefined = 아직 한 번도 안 그림
+    db.auth.onAuthStateChange((event, session) => {
+      const userId = session?.user.id ?? null;
+      if (userId === currentUserId) return;
+      currentUserId = userId;
+      setTimeout(() => render(session), 0);
+    });
+  </script>
+</body>
+</html>
